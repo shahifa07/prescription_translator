@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Doctor's Handwriting Translator</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 0; padding: 20px; background-color: #f4f7f9; }
+        .container { max-width: 600px; margin: auto; background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
+        h1 { text-align: center; color: #333; }
+        .input-area { display: flex; flex-direction: column; gap: 15px; margin-bottom: 20px; padding: 15px; border: 1px dashed #ccc; border-radius: 5px; }
+        .input-area button { padding: 10px; background-color: #007bff; color: white; border: none; border-radius: 5px; cursor: pointer; transition: background-color 0.3s; }
+        .input-area button:hover { background-color: #0056b3; }
+        #camera-feed, #uploaded-preview { max-width: 100%; height: auto; border: 1px solid #ddd; display: none; margin-top: 10px; }
+        .result-box { margin-top: 20px; padding: 15px; border: 1px solid #ddd; border-radius: 5px; background-color: #e9ecef; }
+        .result-box h2 { margin-top: 0; color: #007bff; }
+        .loading { display: none; text-align: center; color: #007bff; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>📝 Prescription Translator</h1>
+    <p>Upload a doctor's prescription image or take a photo to translate the handwriting.</p>
+
+    <div class="input-area">
+        <input type="file" id="file-upload" accept="image/*" style="display: none;">
+        <button onclick="document.getElementById('file-upload').click()">📂 Upload Prescription</button>
+        
+        <button id="camera-button">📸 Use Camera</button>
+        
+        <video id="camera-feed" autoplay playsinline></video>
+        <canvas id="camera-canvas" style="display: none;"></canvas>
+        <img id="uploaded-preview" src="" alt="Image Preview">
+        
+        <button id="translate-button" onclick="handleTranslation()" disabled>✨ Translate Handwriting</button>
+    </div>
+
+    <div class="loading" id="loading-spinner">Processing... Please wait.</div>
+
+    <div id="results" class="result-box" style="display: none;">
+        <h2>✅ Translated Prescription</h2>
+        <p><strong>Interpretation:</strong> <span id="translated-text"></span></p>
+        <hr>
+        <p style="font-size: 0.8em; color: #666;">
+            <strong>Raw Text (from OCR):</strong> <span id="raw-ocr-text"></span>
+        </p>
+    </div>
+</div>
+
+<script>
+    const fileInput = document.getElementById('file-upload');
+    const cameraButton = document.getElementById('camera-button');
+    const cameraFeed = document.getElementById('camera-feed');
+    const cameraCanvas = document.getElementById('camera-canvas');
+    const preview = document.getElementById('uploaded-preview');
+    const translateButton = document.getElementById('translate-button');
+    const loadingSpinner = document.getElementById('loading-spinner');
+    const resultsDiv = document.getElementById('results');
+    
+    let activeFile = null;
+    let cameraStream = null;
+
+    // --- FILE UPLOAD LOGIC ---
+    fileInput.onchange = (e) => {
+        const file = e.target.files[0];
+        if (file) {
+            // Stop camera if it was running
+            stopCamera(); 
+            activeFile = file;
+            preview.src = URL.createObjectURL(file);
+            preview.style.display = 'block';
+            cameraFeed.style.display = 'none';
+            translateButton.disabled = false;
+        }
+    };
+
+    // --- CAMERA LOGIC ---
+    cameraButton.onclick = async () => {
+        if (cameraStream) {
+            // If camera is active, stop it (Toggle behavior)
+            stopCamera();
+            cameraButton.textContent = '📸 Use Camera';
+            return;
+        }
+        
+        try {
+            // Request camera access
+            cameraStream = await navigator.mediaDevices.getUserMedia({ video: true });
+            cameraFeed.srcObject = cameraStream;
+            cameraFeed.style.display = 'block';
+            preview.style.display = 'none';
+            translateButton.textContent = '📸 Capture & Translate';
+            translateButton.disabled = false;
+            
+            // Set activeFile to null until captured
+            activeFile = null; 
+
+        } catch (err) {
+            alert("Could not access camera. Please check permissions or upload a file.");
+            console.error("Camera access error: ", err);
+        }
+    };
+
+    function stopCamera() {
+        if (cameraStream) {
+            cameraStream.getTracks().forEach(track => track.stop());
+            cameraStream = null;
+            cameraFeed.srcObject = null;
+            cameraFeed.style.display = 'none';
+            translateButton.textContent = '✨ Translate Handwriting';
+            translateButton.disabled = true;
+        }
+    }
+
+    // --- CAPTURE IMAGE FROM CAMERA ---
+    function captureImage() {
+        if (!cameraStream) return;
+        
+        // Ensure canvas matches video size
+        cameraCanvas.width = cameraFeed.videoWidth;
+        cameraCanvas.height = cameraFeed.videoHeight;
+        
+        // Draw the current frame to the canvas
+        const ctx = cameraCanvas.getContext('2d');
+        ctx.drawImage(cameraFeed, 0, 0, cameraCanvas.width, cameraCanvas.height);
+
+        // Convert canvas image to Blob (File-like object)
+        cameraCanvas.toBlob(function(blob) {
+            // Create a File object from the blob with a name
+            activeFile = new File([blob], "prescription_capture.jpg", {type: "image/jpeg"});
+            
+            // Display the captured image preview
+            preview.src = URL.createObjectURL(activeFile);
+            preview.style.display = 'block';
+            cameraFeed.style.display = 'none';
+            stopCamera(); // Stop the live feed after capture
+            
+            // Now ready to translate
+            handleTranslation(activeFile); 
+
+        }, 'image/jpeg');
+    }
+
+    // --- TRANSLATION API CALL ---
+    async function handleTranslation() {
+        // If camera is running, capture the image first
+        if (cameraStream) {
+            captureImage();
+            return;
+        }
+
+        if (!activeFile) {
+            alert("Please upload or capture an image first.");
+            return;
+        }
+
+        loadingSpinner.style.display = 'block';
+        translateButton.disabled = true;
+        resultsDiv.style.display = 'none';
+
+        const formData = new FormData();
+        // The 'image' key must match the name checked in app.py (request.files['image'])
+        formData.append('image', activeFile); 
+
+        try {
+            const response = await fetch('/translate', {
+                method: 'POST',
+                body: formData
+            });
+
+            const data = await response.json();
+
+            if (data.success) {
+                document.getElementById('translated-text').textContent = data.translated_text;
+                document.getElementById('raw-ocr-text').textContent = data.raw_ocr_text;
+                resultsDiv.style.display = 'block';
+            } else {
+                alert("Translation Error: " + data.error);
+                resultsDiv.style.display = 'none';
+            }
+
+        } catch (error) {
+            console.error('Fetch error:', error);
+            alert('A network error occurred while trying to translate.');
+        } finally {
+            loadingSpinner.style.display = 'none';
+            translateButton.disabled = false;
+        }
+    }
+</script>
+
+</body>
+</html>
